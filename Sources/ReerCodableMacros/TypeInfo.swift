@@ -32,6 +32,9 @@ struct AssociatedValue {
     var variableName: String {
         return label ?? "_\(index)"
     }
+    
+    /// Name used for coding keys, without backticks.
+    var keyName: String { variableName.unescapedIdentifier }
 }
 
 struct AssociatedMatch {
@@ -51,7 +54,10 @@ struct PathValueMatch {
 }
 
 struct EnumCase {
+    /// Source spelling, may be backticked. Use for generated Swift code.
     var caseName: String
+    /// Name used for coding keys / raw values, without backticks.
+    var keyName: String { caseName.unescapedIdentifier }
     var rawValue: String
     var hasExplicitRawValue: Bool = false
     // [Type: Value]
@@ -130,7 +136,7 @@ struct TypeInfo {
                             raw = if index == 0 { "0" } else { String(lastIntRawValue + 1) }
                             lastIntRawValue = Int(raw) ?? lastIntRawValue + 1
                         case "String":
-                            raw = "\"\(name)\""
+                            raw = "\"\(name.unescapedIdentifier)\""
                         case "Double", "Float":
                             raw = if index == 0 { "0" } else { String(lastIntRawValue + 1) }
                             lastIntRawValue = Int(raw) ?? lastIntRawValue + 1
@@ -138,7 +144,7 @@ struct TypeInfo {
                             throw MacroError(text: "Can not handle enum raw type: \(enumRawType)")
                         }
                     } else {
-                        raw = "\"\(name)\""
+                        raw = "\"\(name.unescapedIdentifier)\""
                     }
                     var associated: [AssociatedValue] = []
                     var paramIndex = 0
@@ -550,15 +556,16 @@ extension TypeInfo {
             
             try enumCase.associatedMatch.forEach {
                 if let matchLabel = $0.label, !enumCase.associated.contains(where: {
-                    guard let label = $0.label else { return false }
-                    return "\"\(label)\"" == matchLabel
+                    guard $0.label != nil else { return false }
+                    return "\"\($0.keyName)\"" == matchLabel
                 }) {
                     throw MacroError(text: "Can not found an associated value named \(matchLabel) in case '\(enumCase.caseName)'.")
                 }
                 if let index = $0.index, let int = Int(index) {
                     if int >= enumCase.associated.count {
                         throw MacroError(text: "Can not found an associated value at index \(int) in case '\(enumCase.caseName)'.")
-                    } else if let label = enumCase.associated[int].label {
+                    } else if enumCase.associated[int].label != nil {
+                        let label = enumCase.associated[int].keyName
                         var keysFromMatchLabel = enumCase.associatedMatch.first { $0.label == "\"\(label)\"" }?.keys ?? []
                         keysFromMatchLabel.append(contentsOf: $0.keys)
                         throw MacroError(text: "Associated value in case '\(enumCase.caseName)' at index \(int) has a label, use '.label(\"\(label)\", keys: \(keysFromMatchLabel.joined(separator: ", ")))' instead.")
@@ -649,7 +656,7 @@ extension TypeInfo {
             
             // P2: Add explicit rawValue when it differs from the case name
             if ec.hasExplicitRawValue {
-                let quotedCaseName = "\"\(ec.caseName)\""
+                let quotedCaseName = "\"\(ec.keyName)\""
                 if ec.rawValue != quotedCaseName {
                     if !ec.matchOrder.contains("String") {
                         ec.matchOrder.append("String")
@@ -663,7 +670,7 @@ extension TypeInfo {
             }
             
             // P3/P4: Add style-converted names (case-level styles first, then enum-level)
-            let converted = KeyConverter.convert(value: ec.caseName, caseStyles: effectiveStyles)
+            let converted = KeyConverter.convert(value: ec.keyName, caseStyles: effectiveStyles)
             for name in converted {
                 let quotedName = "\"\(name)\""
                 if !ec.matchOrder.contains("String") {
@@ -1035,7 +1042,7 @@ extension TypeInfo {
                 } else {
                     var keys = theCase.matches["String"] ?? []
                     if keys.isEmpty {
-                        keys.append("\"\(theCase.caseName)\"")
+                        keys.append("\"\(theCase.keyName)\"")
                     }
                     keys.removeDuplicates()
                     condition = """
@@ -1047,17 +1054,17 @@ extension TypeInfo {
                     \(index > 0 ? "else " : "")if \(condition) {
                         \(theCase.associated.compactMap { value in
                         var keys: [String] = []
-                        if let label = value.label {
-                            keys = theCase.associatedMatch.first { $0.label == "\"\(label)\"" }?.keys ?? []
+                        if value.label != nil {
+                            keys = theCase.associatedMatch.first { $0.label == "\"\(value.keyName)\"" }?.keys ?? []
                         } else {
                             keys = theCase.associatedMatch.first { $0.index == "\(value.index)" }?.keys ?? []
                         }
                         let assocEffectiveStyles = theCase.caseStyles.uniqueMerged(with: self.caseStyles)
                         if !assocEffectiveStyles.isEmpty && theCase.associatedMatch.isEmpty {
-                            let convertedKeys = KeyConverter.convert(value: value.variableName, caseStyles: assocEffectiveStyles)
+                            let convertedKeys = KeyConverter.convert(value: value.keyName, caseStyles: assocEffectiveStyles)
                             keys.append(contentsOf: convertedKeys.map { "\"\($0)\"" })
                         }
-                        keys.append("\"\(value.variableName)\"")
+                        keys.append("\"\(value.keyName)\"")
                         keys.removeDuplicates()
                         let hasDefault = value.defaultValue != nil
                         return """
@@ -1142,9 +1149,9 @@ extension TypeInfo {
                     let postfix = $0.associated.isEmpty ? "\(associated)" : "(\(associated))"
                     let hasAssociated = !$0.associated.isEmpty
                     let matchValue = if hasPathValue {
-                        firstKeyPathMatchValue(for: $0) ?? "\"\($0.caseName)\""
+                        firstKeyPathMatchValue(for: $0) ?? "\"\($0.keyName)\""
                     } else {
-                        firstMatchValue(for: $0) ?? "\"\($0.caseName)\""
+                        firstMatchValue(for: $0) ?? "\"\($0.keyName)\""
                     }
                     let encodeCase = if hasPathValue {
                         """
@@ -1161,8 +1168,8 @@ extension TypeInfo {
                         \(encodeCase)
                         \($0.associated.compactMap { value in
                         let encodingKey = convertAssocKeys
-                            ? KeyConverter.convert(value: value.variableName, caseStyle: effectiveAssocStyles.first!)
-                            : value.variableName
+                            ? KeyConverter.convert(value: value.keyName, caseStyle: effectiveAssocStyles.first!)
+                            : value.keyName
                         return """
                         try \(hasPathValue ? "container" : "nestedContainer").encode(\(value.variableName), forKey: AnyCodingKey("\(encodingKey)"))
                         """
@@ -1244,5 +1251,11 @@ extension String {
     
     var hasDot: Bool {
         return contains(".")
+    }
+}
+
+extension String {
+    var unescapedIdentifier: String {
+        count >= 2 && hasPrefix("`") && hasSuffix("`") ? String(dropFirst().dropLast()) : self
     }
 }

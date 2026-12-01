@@ -24,6 +24,7 @@ import SwiftSyntaxMacros
 
 struct PropertyInfo {
     var modifiers: DeclModifierListSyntax = []
+    /// Source spelling, may be backticked (e.g. `` `class` ``). Use for generated Swift code.
     var name: String
     var type: String
     var isOptional = false
@@ -45,14 +46,17 @@ struct PropertyInfo {
     var isFlexibleType = false
     var isFlat = false
     
+    /// Name used for coding keys, without backticks.
+    var keyName: String { name.unescapedIdentifier }
+
     var codingKeys: [String] {
         var result: [String] = keys
         if !caseStyles.isEmpty {
-            let convertedKey = KeyConverter.convert(value: name, caseStyles: caseStyles)
+            let convertedKey = KeyConverter.convert(value: keyName, caseStyles: caseStyles)
             result.append(contentsOf: convertedKey.map { "\"\($0)\"" })
         }
         if result.isEmpty {
-            result.append("\"\(name)\"")
+            result.append("\"\(keyName)\"")
         }
         
         return result.reduce(into: [String]()) { array, element in
@@ -66,11 +70,11 @@ struct PropertyInfo {
     var stringCodingKeys: [String] {
         var result: [String] = keys
         if !caseStyles.isEmpty {
-            let convertedKey = KeyConverter.convert(value: name, caseStyles: caseStyles)
+            let convertedKey = KeyConverter.convert(value: keyName, caseStyles: caseStyles)
             result.append(contentsOf: convertedKey.map { "\"\($0)\"" })
         }
         if result.isEmpty {
-            result.append("\"\(name)\"")
+            result.append("\"\(keyName)\"")
         }
         
         return result.reduce(into: [String]()) { array, element in
